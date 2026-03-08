@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+body{
+    font-family: Arial;
+    text-align: center;
+    background: #f2f2f2;
+    margin: 0;
+}
+
+h2{
+    color: #222;
+    margin-top: 10px;
+}
+
+#scanner-frame{
+    width: 600px;
+    height: 400px;
+    margin: 20px auto;
+    border: 2px solid #ccc;
+    border-radius: 10px;
+}
+
+/* INPUTS CON BORDE NEGRO */
+input{
+    padding: 10px;
+    margin: 5px;
+    width: 90%;
+    max-width: 300px;
+    border: 2px solid #000;
+}
+
+/* BOTONES */
+button{
+    padding: 10px;
+    margin: 5px;
+    width: 90%;
+    max-width: 300px;
+    border: none;
+    cursor: pointer;
+}
+
+/* BOTONES DE VUELO */
+#vuelosBotones {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 10px;
+}
+
+.vuelo-btn {
+    margin:2px;
+    padding:5px 10px;
+    background:#800080;
+    color:#fff;
+}
+
+.vuelo-btn.seleccionado {
+    background:#FFD700;
+    color:#000;
+}
+
+/* BOTONES DE ACCION */
+.accion-btn {
+    background:#000;
+    color:#fff;
+}
+
+/* BOTON GUARDAR */
+.guardar-btn{
+    background:#2ecc71;
+    color:#fff;
+}
+
+button:hover{
+    opacity:0.8;
+}
+
+.producto{
+    background:white;
+    padding:10px;
+    margin:5px;
+    border-radius:5px;
+    text-align:left;
+}
+
+#conteoVuelos{
+    margin-top:20px;
+}
+
+#productos{
+    margin-top:20px;
+}
+
+.delete-btn{
+    background:#B8860B;
+    color:#fff;
+    padding:5px 10px;
+}
+
+.edit-btn{
+    background:#4682B4;
+    color:#fff;
+    padding:5px 10px;
+    margin-left:5px;
+}
+</style>
+</head>
+
+<body>
+
+<h2>🧳 Sistema de Control de Equipaje</h2>
+
+<div id="scanner-frame"></div>
+
+<h3>Código detectado:</h3>
+<div id="codigo">Esperando escaneo...</div>
+
+<input type="text" id="nombre" placeholder="Número de Maleta">
+<input type="number" id="seq" placeholder="SEQ">
+
+<br>
+<label>Asignar Vuelo:</label><br>
+<div id="vuelosBotones"></div>
+
+<br>
+<label>
+<input type="checkbox" id="danado"> Equipaje dañado
+</label>
+
+<br>
+
+<button class="accion-btn guardar-btn" onclick="guardarMaleta()">Guardar Maleta</button>
+<button class="accion-btn" onclick="exportarExcel()">Exportar Excel por Vuelo</button>
+<button class="accion-btn" onclick="limpiarInventario()">Borrar Inventario</button>
+<button class="accion-btn" onclick="verDanadasPorVuelo()">Ver Maletas Dañadas por Vuelo</button>
+
+<br><br>
+
+<label>Buscar por SEQ:</label><br>
+<input type="text" id="buscar" placeholder="Número SEQ">
+
+<button class="accion-btn" onclick="buscarPorSEQ()">Buscar</button>
+<button class="accion-btn" onclick="mostrarInventario()">Mostrar Todos</button>
+
+<h3>✈️ Total de Maletas por Vuelo</h3>
+<div id="conteoVuelos"></div>
+
+<h3>🧳 Maletas Registradas</h3>
+<div id="productos"></div>
+
+<audio id="beep">
+<source src="https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg">
+</audio>
+
+<script>
+
+let codigoActual="";
+let inventario=JSON.parse(localStorage.getItem("inventario"))||[];
+let vueloSeleccionado="";
+const vuelosDisponibles=["N3-4318","Q6-4060","Q6-4069","N3-4319","Q6-4068","Q6-4061","Y4-4319","Y4-901"];
+
+/* INICIAR SCANNER CON MANEJO DE ERRORES */
+function iniciarScanner() {
+    const html5QrCode = new Html5Qrcode("scanner-frame");
+    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+
+    Html5Qrcode.getCameras().then(cameras => {
+        if (cameras && cameras.length) {
+            const cameraId = cameras[0].id;
+            html5QrCode.start(
+                cameraId,
+                config,
+                decodedText => {
+                    if(decodedText){
+                        if(inventario.some(m => m.codigo === decodedText)){
+                            alert("Este equipaje ya fue escaneado!");
+                            return;
+                        }
+                        codigoActual = decodedText;
+                        document.getElementById("codigo").innerText = "✔ Código detectado: " + codigoActual;
+                        document.getElementById("beep").play();
+                    }
+                },
+                errorMessage => {
+                    console.warn("Error QR: ", errorMessage);
+                }
+            ).catch(err => {
+                console.error("Error iniciando cámara:", err);
+                alert("No se pudo iniciar la cámara. Verifica permisos y que estés en HTTPS/localhost.");
+            });
+        } else {
+            alert("No se encontró cámara disponible.");
+            console.error("Cámaras detectadas:", cameras);
+        }
+    }).catch(err => {
+        console.error("Error obteniendo cámaras:", err);
+        alert("No se pudo acceder a la cámara. Revisa permisos y navegador.");
+    });
+}
+
+/* GENERAR BOTONES VUELO */
+function generarBotonesVuelo(){
+    const contenedor=document.getElementById("vuelosBotones");
+    contenedor.innerHTML="";
+    vuelosDisponibles.forEach(v=>{
+        let btn=document.createElement("button");
+        btn.innerText=v;
+        btn.className="vuelo-btn";
+        btn.onclick=()=>{
+            vueloSeleccionado=v;
+            document.querySelectorAll(".vuelo-btn").forEach(b=>b.classList.remove("seleccionado"));
+            btn.classList.add("seleccionado");
+        };
+        contenedor.appendChild(btn);
+    });
+}
+
+/* GUARDAR MALETA */
+function guardarMaleta(){
+    let nombre=document.getElementById("nombre").value;
+    let seq=document.getElementById("seq").value;
+    let danado=document.getElementById("danado").checked;
+    if(!codigoActual){ alert("Escanea un código"); return; }
+    if(!nombre||!seq||!vueloSeleccionado){ alert("Completa todos los campos"); return; }
+    if(inventario.some(m=>m.codigo===codigoActual)){ alert("Este equipaje ya fue escaneado!"); return; }
+    let fecha=new Date().toLocaleString();
+    inventario.push({codigo:codigoActual,maleta:nombre,seq:seq,vuelo:vueloSeleccionado,danado:danado,fecha:fecha});
+    localStorage.setItem("inventario",JSON.stringify(inventario));
+    mostrarInventario();
+    document.getElementById("nombre").value="";
+    document.getElementById("seq").value="";
+    document.getElementById("danado").checked=false;
+}
+
+/* MOSTRAR INVENTARIO */
+function mostrarInventario(lista = inventario){
+    let contenedor = document.getElementById("productos");
+    contenedor.innerHTML = "";
+    if(lista.length === 0) return;
+
+    let vuelos = {};
+    lista.forEach(maleta => {
+        if(!vuelos[maleta.vuelo]) vuelos[maleta.vuelo] = [];
+        vuelos[maleta.vuelo].push(maleta);
+    });
+
+    let vuelosOrdenados = Object.keys(vuelos).sort();
+
+    vuelosOrdenados.forEach(vuelo => {
+        contenedor.innerHTML += `<h3>🛫 Vuelo: ${vuelo}</h3>`;
+        vuelos[vuelo].forEach(p => {
+            contenedor.innerHTML += `
+            <div class="producto">
+                <strong>Maleta:</strong> ${p.maleta}<br>
+                <strong>Código:</strong> ${p.codigo}<br>
+                <strong>SEQ:</strong> ${p.seq}<br>
+                <strong>Vuelo:</strong> ${p.vuelo}<br>
+                <strong>Dañado:</strong> ${p.danado ? "Sí" : "No"}<br>
+                <strong>Fecha:</strong> ${p.fecha}<br><br>
+                <button class="delete-btn" onclick="eliminarMaleta(${lista.indexOf(p)})">Eliminar</button>
+                <button class="edit-btn" onclick="editarMaleta(${lista.indexOf(p)})">Editar</button>
+            </div>
+            `;
+        });
+    });
+
+    mostrarTotalPorVuelo(lista);
+}
+
+/* CONTADOR VUELOS */
+function mostrarTotalPorVuelo(lista=inventario){
+    let contenedor=document.getElementById("conteoVuelos");
+    contenedor.innerHTML="";
+    let vuelos={};
+    lista.forEach(item=>{
+        if(!vuelos[item.vuelo]) vuelos[item.vuelo]={total:0,danadas:0};
+        vuelos[item.vuelo].total++;
+        if(item.danado) vuelos[item.vuelo].danadas++;
+    });
+    for(let vuelo in vuelos){
+        contenedor.innerHTML+=`
+        <div class="producto">
+            ✈️ <strong>Vuelo:</strong> ${vuelo}<br>
+            📦 <strong>Total de Maletas:</strong> ${vuelos[vuelo].total}<br>
+            ❌ <strong>Equipaje Dañado:</strong> ${vuelos[vuelo].danadas}
+        </div>`;
+    }
+}
+
+/* VER DAÑADAS */
+function verDanadasPorVuelo(){
+    let vueloElegido=prompt("Selecciona un vuelo:\n"+vuelosDisponibles.join("\n"));
+    if(!vueloElegido) return;
+    let filtrado=inventario.filter(p=>p.vuelo.toLowerCase()===vueloElegido.toLowerCase() && p.danado);
+    if(filtrado.length===0){ alert("No hay maletas dañadas"); return; }
+    mostrarInventario(filtrado);
+}
+
+/* ELIMINAR */
+function eliminarMaleta(index){
+    if(confirm("¿Eliminar maleta?")){
+        inventario.splice(index,1);
+        localStorage.setItem("inventario",JSON.stringify(inventario));
+        mostrarInventario();
+    }
+}
+
+/* EDITAR */
+function editarMaleta(index){
+    const maleta=inventario[index];
+    let danado=confirm("¿Equipaje dañado?");
+    maleta.danado=danado;
+    inventario[index]=maleta;
+    localStorage.setItem("inventario",JSON.stringify(inventario));
+    mostrarInventario();
+}
+
+/* BUSCAR */
+function buscarPorSEQ(){
+    let seqBuscado=document.getElementById("buscar").value.trim();
+    if(!seqBuscado){ alert("Ingresa un SEQ"); return; }
+    let filtrado=inventario.filter(p=>p.seq.toString().includes(seqBuscado));
+    if(filtrado.length===0){
+        alert(`La SEQ "${seqBuscado}" no fue encontrada en el inventario.`);
+        return;
+    }
+    mostrarInventario(filtrado);
+}
+
+/* LIMPIAR */
+function limpiarInventario(){
+    if(confirm("¿Borrar inventario?")){
+        inventario=[];
+        localStorage.removeItem("inventario");
+        mostrarInventario();
+    }
+}
+
+/* EXPORTAR EXCEL */
+function exportarExcel(){
+    let vueloElegido=prompt("Selecciona un vuelo:\n"+vuelosDisponibles.join("\n"));
+    if(!vueloElegido) return;
+    let filtrado=inventario.filter(p=>p.vuelo.toLowerCase()===vueloElegido.toLowerCase());
+    if(filtrado.length===0){ alert("No hay maletas"); return; }
+    let libro=XLSX.utils.book_new();
+    let hoja=XLSX.utils.json_to_sheet(filtrado);
+    XLSX.utils.book_append_sheet(libro,hoja,"Equipaje");
+    XLSX.writeFile(libro,"Equipaje_"+vueloElegido+".xlsx");
+}
+
+/* INICIO */
+window.addEventListener("DOMContentLoaded",()=>{
+    generarBotonesVuelo();
+    iniciarScanner();
+    mostrarInventario();
+});
+
+</script>
+</body>
+</html>
